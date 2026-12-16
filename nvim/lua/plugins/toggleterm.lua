@@ -16,8 +16,7 @@ return {
     persist_mode = false
   },
   keys = {
-    {'<F12>', '<cmd>:ToggleTerm<cr>' },
-    {'<F12>', '<C-\\><C-N><cmd>:ToggleTerm<cr>', mode={'t'}},
+    {'<leader>ts', '<cmd>:TermSelect<cr>' },
     {'<C-W>', '<C-\\><C-N><C-W>', mode={'t'}},
     {'<C-,>', '<C-\\><C-N>', mode={'t'}},
   }

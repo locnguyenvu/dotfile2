@@ -66,3 +66,44 @@ vim.keymap.set({'v'}, 'gf', function() M.open_file_path() end)
 vim.keymap.set({'v'}, '<leader>tf', function()
   require('telescope.builtin').find_files({find_command={'fd', '-p', '--type', 'f', get_selected_content()}})
 end)
+
+
+-- coding agent - current set to pi
+local Terminal = require("toggleterm.terminal").Terminal
+local piTerm = Terminal:new({
+  cmd = "pi",
+  display_name = "pi-agent",
+  direction = "float",
+})
+local consoleTerm = Terminal:new({
+  display_name = "console",
+})
+
+function M.piTermToggle(from_terminal)
+  if from_terminal then
+    vim.cmd("stopinsert")
+  end
+
+  piTerm:toggle()
+end
+vim.keymap.set({'n'}, "<C-.>", function()
+  M.piTermToggle(false)
+end)
+vim.keymap.set({'t'}, "<C-.>", function()
+  M.piTermToggle(true)
+end)
+
+function M.consoleTermToggle(from_terminal)
+  if from_terminal then
+    vim.cmd("stopinsert")
+  end
+
+  consoleTerm:toggle()
+end
+vim.keymap.set({'n'}, "<F12>", function()
+  M.consoleTermToggle(false)
+end)
+vim.keymap.set({'t'}, "<F12>", function()
+  M.consoleTermToggle(true)
+end)
+
