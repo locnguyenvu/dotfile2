@@ -3,7 +3,7 @@
   home.username = "#username";
   home.homeDirectory = "#homedir";
 
-  home.stateVersion = "unstable"; # Please read the comment before changing.
+  home.stateVersion = "26.11"; # Please read the comment before changing.
   home.enableNixpkgsReleaseCheck = true;
 
   home.packages = [
@@ -23,7 +23,6 @@
     pkgs.tmux
     pkgs.yazi
     pkgs.yq-go
-    pkgs.zoxide
   ];
 
   # Home Manager is pretty good at managing dotfiles. The primary way to manage
@@ -32,8 +31,6 @@
   };
 
   home.sessionVariables = {
-    EDITOR = "nvim";
-    GIT_PAGER = "delta";
     NIXPKGS_ALLOW_UNFREE = 1;
   };
 
@@ -63,6 +60,8 @@
       $HOME/.local/bin
       $path
     )
+    export EDITOR=nvim VISUAL=nvim
+    export GIT_PAGER=delta
     '';
     prezto = {
       enable = true;

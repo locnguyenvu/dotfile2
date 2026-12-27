@@ -1,0 +1,192 @@
+#!/usr/bin/env -S uv run --with rich  --script
+# vim:ts=4:sw=4:syntax=python
+
+
+"""
+Example config file `lpfw.toml`
+
+hostname = 'remote-host'
+hostinterfaces = ['network.lan', 'network.internet']
+
+forwardports = [
+  '8000',
+  '8001:9001',
+]
+
+"""
+
+import rich
+import argparse
+import pathlib
+import socket
+import tomllib
+import sys
+import subprocess
+import tempfile
+
+
+hostname = None
+zmx_session_name = None
+
+def test_ssh_connection(hostname):
+    try:
+        result = subprocess.run(['ssh', '-o', 'ConnectTimeout=5', '-o', 'BatchMode=yes', hostname, 'exit'], check=True, capture_output=True)
+        return result.returncode == 0
+    except subprocess.SubprocessError:
+        return False
+
+
+def test_port(port, hostname = 'localhost'):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(5)
+    try:
+        result = sock.connect_ex((hostname, port))
+        sock.close()
+        return result == 0
+    except (socket.timeout, socket.error) as e:
+        return False
+
+
+def get_state_file():
+    global hostname
+    state_file = pathlib.Path(tempfile.gettempdir()) / f'{hostname}_ports'
+    if not state_file.is_file():
+        state_file.touch()
+    return state_file
+
+
+def merge_with_current_state(forward_ports: dict[int, int]):
+    state_file = get_state_file()
+    current_map = {}
+    with open(state_file, 'r') as fr:
+        for line in fr:
+            local, remote, *_ = (int(p) for p in line.split(':'))
+            current_map[local] = remote
+
+    for local in forward_ports:
+        current_map[local] = forward_ports[local]
+
+    with open(state_file, 'w') as fw:
+        fw.write("\n".join([f"{local}:{remote}" for local, remote in current_map.items()]))
+    return current_map
+
+
+def die(message, exit_code: int = 1):
+    print(message, file=sys.stderr)
+    sys.exit(exit_code)
+
+
+def zmx_session():
+    global hostname
+    zmx_session_name = f"lpfw:{hostname}"
+    zmx_ls_cmd = subprocess.run(['zmx', 'l'], capture_output=True, check=True, text=True)
+    if 'no sessions found' in zmx_ls_cmd.stdout:
+        return None
+    try:
+        sessionline = next(filter(lambda line: zmx_session_name in line, zmx_ls_cmd.stdout.split("\n")))
+    except StopIteration:
+        return None
+    else:
+        session = {}
+        for part in sessionline.split("\t"):
+            key, *value = part.strip().split('=')
+            session[key] = '='.join(value)
+        return session
+
+
+def print_status():
+    state_file = get_state_file()
+    session = zmx_session()
+    if session:
+        print(f"Status: {'inactive' if session.get('ended') else 'active'}")
+        if state_file.is_file():
+            print("Mapped ports:")
+            with open(state_file, "r") as f:
+                for line in f:
+                    lport, rport = line.strip().split(":")
+                    print(f"{'-':>4} {lport} -> {rport}")
+    else:
+        print("Process has not started yet")
+
+
+
+parser = argparse.ArgumentParser(
+        prog='lpfw',
+        description='Local port forward',
+        epilog='Text at the bottom of help')
+parser.add_argument('-c', '--config-file', type=pathlib.Path, default=pathlib.Path('lpfw.toml'))
+parser.add_argument('-p', '--port', type=str, nargs='+')
+parser.add_argument('command', type=str)
+
+
+if __name__ == '__main__':
+    args = parser.parse_args()
+
+    config = None
+    try:
+        with open(args.config_file, 'rb') as f:
+            config = tomllib.load(f)
+    except FileNotFoundError:
+        die('config file is not existed')
+
+    hostname = config.get('hostname')
+    zmx_session_name = f"lpfw:{hostname}"
+
+    argument_forward_ports = (args.port or [])
+    session = zmx_session()
+
+    match (args.command):
+        case 'stop':
+            get_state_file().unlink()
+            if session:
+                subprocess.run(['zmx', 'kill', session['name']], check=True)
+            sys.exit(0)
+        case 'add' if len(argument_forward_ports) == 0:
+            die('please specified the port')
+        case 'start' if (session and not session.get('ended')):
+            print(f"process is already available at zmx session {session['name']}")
+            sys.exit(0)
+        case 'status':
+            print_status()
+            sys.exit(0)
+        case _:
+            if (session):
+                subprocess.run(['zmx', 'kill', session['name']], check=True)
+            pass
+
+    hostaddr = None
+    for addr in config.get('hostinterfaces'):
+        if test_ssh_connection(addr):
+            hostaddr = addr
+            break
+
+    if not hostaddr:
+        print('Cannot connect to host', file=sys.stderr)
+        sys.exit(1)
+
+    forward_ports = {}
+    for portmap in [*config.get('forwardports', []), *argument_forward_ports]:
+        lport, rport = (
+            (int(p) for p in portmap.split(':'))
+            if ':' in portmap else 
+            (int(portmap), int(portmap))
+        )
+        if test_port(lport):
+            print(f'port {lport} is being used; skipped', file=sys.stderr)
+        else:
+            forward_ports[lport] = rport
+
+    state = merge_with_current_state(forward_ports)
+
+    ssh_command = [
+        'ssh', '-N', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3'
+    ]
+    for lport, rport in state.items():
+        ssh_command.extend(['-L', f'{lport}:localhost:{rport}'])
+    ssh_command.append(hostaddr)
+
+    zmx_process = subprocess.run([
+        'zmx', 'run', f"lpfw:{hostname}", "-d", *ssh_command
+    ], check=True, text=True, capture_output=True)
+    
+    sys.exit(zmx_process.returncode)
